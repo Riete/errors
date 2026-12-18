@@ -3,9 +3,23 @@ package errors
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"runtime"
 	"strings"
 )
+
+func isNilError(value error) bool {
+	if value == nil {
+		return true
+	}
+	v := reflect.ValueOf(value)
+	switch v.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Map, reflect.Pointer, reflect.UnsafePointer, reflect.Interface, reflect.Slice:
+		return v.IsNil()
+	default:
+		return false
+	}
+}
 
 type Error interface {
 	Error() string
@@ -26,16 +40,16 @@ func (e *err) Error() string {
 
 func (e *err) Stack() string {
 	var stacks []string
-	prefix := ""
+	var prefix strings.Builder
 	for _, msg := range e.stacks {
-		prefix += " "
-		stacks = append(stacks, fmt.Sprintf("%s|- %s", prefix, msg))
+		prefix.WriteString(" ")
+		stacks = append(stacks, fmt.Sprintf("%s|- %s", prefix.String(), msg))
 	}
 	return fmt.Sprintf("[ERROR]: %s\nTraceback:\n%s", e.msg, strings.Join(stacks, "\n"))
 }
 
 func (e *err) tryConvertMsgToStacks() {
-	for _, msg := range strings.Split(e.msg, "|- ") {
+	for msg := range strings.SplitSeq(e.msg, "|- ") {
 		if strings.HasPrefix(msg, "[ERROR]: ") {
 			e.msg = strings.TrimPrefix(strings.Split(msg, "\n")[0], "[ERROR]: ")
 			continue
@@ -63,14 +77,14 @@ func (e *err) Tracef(format string, v ...any) Error {
 }
 
 func (e *err) TraceErr(err error) Error {
-	if err != nil {
-		var se Error
-		if errors.As(err, &se) {
-			return e.trace(se.Stack())
-		}
-		return e.trace(err.Error())
+	if isNilError(err) {
+		return e
 	}
-	return e
+	var se Error
+	if errors.As(err, &se) && !isNilError(se) {
+		return e.trace(se.Stack())
+	}
+	return e.trace(err.Error())
 }
 
 func (e *err) caller(skip int) string {
@@ -83,24 +97,23 @@ func New(msg string) Error {
 	return e.trace(msg)
 }
 
+func Newf(format string, a ...any) Error {
+	return New(fmt.Sprintf(format, a...))
+}
+
 func NewFromErr(errs ...error) Error {
 	if len(errs) == 0 {
 		return nil
 	}
 	var e *err
 	for _, i := range errs {
-		if i == nil {
+		if isNilError(i) {
 			continue
 		}
 		if e == nil {
 			e = new(err)
 		}
-		var se Error
-		if errors.As(i, &se) {
-			_ = e.trace(se.Stack())
-		} else {
-			_ = e.trace(i.Error())
-		}
+		_ = e.TraceErr(i)
 	}
 	if e == nil {
 		return nil
