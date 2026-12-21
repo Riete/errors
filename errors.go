@@ -113,7 +113,12 @@ func NewFromErr(errs ...error) Error {
 		if e == nil {
 			e = new(err)
 		}
-		_ = e.TraceErr(i)
+		var se Error
+		if errors.As(i, &se) && !isNilError(se) {
+			_ = e.trace(se.Stack())
+		} else {
+			_ = e.trace(i.Error())
+		}
 	}
 	if e == nil {
 		return nil
